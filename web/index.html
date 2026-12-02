@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>タスク帳</title>
+<style>
+/* 題材: 日本の手帳（方眼ノートのウィークリー／マンスリー）。経営者が毎日、1行ずつ書く。
+   色: 紙 #f6f7f4・方眼 #dce3e7・ブルーブラック #1c2b4a・蛍光ペン #ffe45c（今日だけ）・赤ペン #d23a2e（期限と溜まり）・土曜の青 #2e6bc6
+   文字: 日付の数字は DIN Alternate、本文はヒラギノ角ゴ。どちらも Mac に入っている書体
+   配置: 左に「未定」、右に月曜始まりのカレンダー。指定した期間を1画面に収め、横スクロールを作らない
+   目立たせるのは今日の蛍光ペン1か所だけ。ほかは罫線とインクの濃淡で静かに組む */
+:root{color-scheme:light dark;
+--paper:light-dark(#f6f7f4,#15181d);--cell:light-dark(#fbfcfa,#1a1e24);--past:light-dark(#eef0ec,#13161a);
+--grid:light-dark(#e3e9ec,#252c35);--rule:light-dark(#c3ccd3,#3a4350);
+--ink:light-dark(#1c2b4a,#dce4f2);--sub:light-dark(#6b778c,#8c96a8);--faint:light-dark(#a3acb9,#5c6676);
+--hl:light-dark(#ffe45c,#8a7412);--red:light-dark(#d23a2e,#ff6f62);--sat:light-dark(#2e6bc6,#78a6f2);
+--lh:24px;
+--num:"DIN Alternate","DIN Condensed","Avenir Next",-apple-system,sans-serif;
+--txt:"Hiragino Sans","Hiragino Kaku Gothic ProN",-apple-system,sans-serif}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.5 var(--txt);overflow:hidden;display:flex;flex-direction:column}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--sat);outline-offset:1px}
+.body:focus-visible,#inboxList:focus-visible{outline:none}
+
+/* 上の帯 */
+.bar{display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap;padding:12px 18px 10px;border-bottom:1px solid var(--rule)}
+.ttl{display:flex;align-items:baseline;gap:12px;margin-inline-end:auto}
+.ttl h1{margin:0;font:700 32px/1 var(--num);font-variant-numeric:tabular-nums}
+.ttl h1 small{font:600 15px var(--txt);margin-inline-start:2px}
+.ttl .rng{color:var(--sub);font:15px var(--num);font-variant-numeric:tabular-nums}
+.nav{display:flex;align-items:center;gap:2px}
+.nav button{border:0;background:none;height:32px;min-width:32px;border-radius:6px;font-size:20px;line-height:1;color:var(--sub)}
+.nav button:hover{background:var(--grid);color:var(--ink)}
+.nav .today{font-size:13px;padding:0 12px;border:1px solid var(--rule)}
+.seg{display:flex;border:1px solid var(--rule);border-radius:8px;padding:2px;gap:2px}
+.seg button{border:0;background:none;height:28px;padding:0 13px;border-radius:6px;font-size:13px;color:var(--sub)}
+.seg button:hover{color:var(--ink)}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.tools{display:flex;gap:2px;align-items:center}
+.tools button{border:0;background:none;height:32px;padding:0 9px;border-radius:6px;font-size:13px;color:var(--sub)}
+.tools button:hover{color:var(--ink);background:var(--grid)}
+.tools .carry{color:var(--red);border:1px solid var(--red);height:28px;margin-inline-end:6px}
+.tools .carry:hover{background:none;color:var(--red)}
+
+/* 本体 */
+.board{flex:1;display:grid;grid-template-columns:226px minmax(0,1fr);min-height:0}
+.inbox{border-inline-end:1px solid var(--rule);display:flex;flex-direction:column;min-height:0}
+.und{flex:1;display:flex;flex-direction:column;min-height:0}
+.inbox .hd{padding:10px 14px 4px;display:flex;align-items:baseline;gap:8px;height:33px}
+.inbox .hd b{font-size:14px}.inbox .hd span{font-size:12px;color:var(--sub)}
+.inbox ol{flex:1;overflow:auto;padding:0 6px 12px 14px}
+.cal{display:grid;grid-template-rows:auto minmax(0,1fr);min-height:0}
+.dows{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));border-bottom:1px solid var(--rule)}
+/* 週の表示では土日を細くして、平日に幅を回す（ビジネス手帳の組み方） */
+.cal:not(.cols3) .dows,.cal:not(.cols3) .grid{grid-template-columns:repeat(5,minmax(0,1fr)) repeat(2,minmax(0,.62fr))}
+.dows span{font-size:12px;color:var(--sub);padding:3px 10px}
+.dows .sa{color:var(--sat)}.dows .su{color:var(--red)}
+.grid{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));grid-template-rows:repeat(var(--rows),minmax(0,1fr));min-height:0}
+.day{border-inline-end:1px solid var(--grid);border-bottom:1px solid var(--rule);background:var(--cell);display:flex;flex-direction:column;min-height:0}
+.day:nth-child(7n),.cols3 .day:nth-child(3n){border-inline-end:0}
+.day.past{background:var(--past)}
+.day.out .dn{color:var(--faint)}
+.day.drop,.und.drop{box-shadow:inset 0 0 0 2px var(--sat)}
+.dh{display:flex;align-items:baseline;gap:6px;padding:7px 10px 0;height:33px;flex:none}
+.dn{font:700 20px/1 var(--num);font-variant-numeric:tabular-nums}
+.dw{font-size:12px;color:var(--sub)}
+.sa .dn,.sa .dw{color:var(--sat)}.su .dn,.su .dw{color:var(--red)}
+.dt{display:inline-flex;align-items:baseline;gap:6px}
+.day.today .dt{background:linear-gradient(transparent 46%,var(--hl) 46%,var(--hl) 100%);padding:0 8px 1px 6px;margin-inline-start:-6px;border-radius:1px 3px 2px 1px}
+.day.today .dw::after{content:"今日";color:var(--ink);font-weight:600}
+.day.today .dw:not(:empty)::after{margin-inline-start:4px}
+.ct{margin-inline-start:auto;font:13px var(--num);color:var(--faint);font-variant-numeric:tabular-nums}
+.ct.many{color:var(--red);font-weight:700}
+/* 方眼の罫線は、書く場所（中身）に引いて、行と一緒に動かす */
+.body,.inbox ol{background-image:linear-gradient(to bottom,transparent calc(var(--lh) - 1px),var(--grid) calc(var(--lh) - 1px));background-size:100% var(--lh);background-attachment:local}
+.body{flex:1;overflow:auto;padding:0 4px 8px 12px;scrollbar-width:thin}
+.carry1{align-self:flex-start;margin:0 10px 2px;border:0;background:none;color:var(--red);font-size:12px;padding:0;text-decoration:underline;text-underline-offset:3px}
+
+/* 小さな月カレンダー（日付へドラッグして移す） */
+.mini{padding:10px 10px 12px;border-bottom:1px solid var(--rule);flex:none}
+.mh{display:flex;align-items:center;justify-content:space-between;margin-bottom:2px}
+.mh b{font-size:13px;font-weight:600}
+.mh button{border:0;background:none;width:28px;height:26px;border-radius:5px;color:var(--sub);font-size:17px;line-height:1}
+.mh button:hover,.mh button.drop{background:var(--grid);color:var(--ink)}
+.mg{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.mg>span{font-size:10px;color:var(--faint);text-align:center;padding:2px 0}
+.mg>span.sa{color:var(--sat)}.mg>span.su{color:var(--red)}
+.mc{position:relative;height:27px;border:0;background:none;padding:0;font:12.5px/1 var(--num);color:var(--ink);font-variant-numeric:tabular-nums}
+.mc.iv{background:light-dark(rgba(28,43,74,.07),rgba(220,228,242,.08))}
+.mc.sa{color:var(--sat)}.mc.su{color:var(--red)}.mc.out{opacity:.4}
+.mc.td span{background:linear-gradient(transparent 42%,var(--hl) 42%);padding:0 3px;font-weight:700;color:var(--ink)}
+.mc i{position:absolute;left:50%;bottom:2px;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:var(--faint)}
+.mc i.many{background:var(--red)}
+.mc:hover{box-shadow:inset 0 0 0 1px var(--rule);border-radius:4px}
+.mc.drop{box-shadow:inset 0 0 0 2px var(--sat);border-radius:4px;background:light-dark(#e8f0fd,#1d2b44)}
+
+/* 1行 */
+ol{list-style:none;margin:0;padding:0}
+.row{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:start;gap:2px;position:relative}
+.row:hover,.row:focus-within{background:light-dark(rgba(28,43,74,.05),rgba(220,228,242,.06))}
+.grip{position:absolute;left:-10px;top:0;width:10px;cursor:grab;color:var(--faint);opacity:0;font-size:9px;line-height:var(--lh);text-align:center;user-select:none}
+.row:hover .grip{opacity:1}
+.ck{appearance:none;width:13px;height:13px;margin:calc((var(--lh) - 13px)/2) 2px 0;border:1.5px solid var(--sub);border-radius:3px;cursor:pointer;display:grid;place-content:center;background:var(--cell)}
+.ck:checked{background:var(--ink);border-color:var(--ink)}
+.ck:checked::after{content:"";width:6px;height:3px;border:1.5px solid var(--cell);border-top:0;border-right:0;transform:rotate(-45deg) translate(1px,-1px)}
+textarea.tx{display:block;width:100%;resize:none;border:0;background:none;color:inherit;font:inherit;line-height:var(--lh);padding:0 2px;outline:none;overflow:hidden;field-sizing:content;min-height:var(--lh)}
+textarea.tx::placeholder{color:var(--faint)}
+.row.done textarea{color:var(--faint);text-decoration:line-through;text-decoration-color:var(--sub)}
+.meta{display:flex;align-items:center;gap:2px;height:var(--lh)}
+.bd{font:12px var(--num);color:var(--red);white-space:nowrap;font-variant-numeric:tabular-nums;padding:0 2px}
+.bd.far{color:var(--sub)}
+.lk{font-size:12px;color:var(--sub);text-decoration:none;padding:0 3px}
+/* 3行以上は2行に縮めて、全文は別ウインドウで開く */
+.row:not(:focus-within) textarea.tx{max-height:calc(var(--lh) * 2)}
+.row.long:not(:focus-within) textarea.tx{cursor:pointer;-webkit-mask-image:linear-gradient(to bottom,#000 calc(var(--lh) * 1.15),rgba(0,0,0,.3) calc(var(--lh) * 2));mask-image:linear-gradient(to bottom,#000 calc(var(--lh) * 1.15),rgba(0,0,0,.3) calc(var(--lh) * 2))}
+.open{display:none;border:0;background:none;color:var(--sub);font-size:13px;line-height:1;padding:0 3px;height:var(--lh)}
+.row.long .open{display:inline-block}.open:hover{color:var(--ink)}
+.row.new{opacity:0;transition:opacity .12s}
+.day:hover .row.new,.inbox .row.new,.row.new:focus-within,.day.empty .row.new{opacity:1}
+.dues{display:grid;padding:4px 4px 0}
+.dues button{display:flex;gap:6px;text-align:start;border:0;background:none;padding:0 4px;font-size:12px;color:var(--red);line-height:20px}
+.dues b{font-weight:700;flex:none}
+.dues span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* 期間ごとの文字の大きさ */
+.v3d{--lh:28px;font-size:15px}
+.v1m{--lh:20px;font-size:12.5px}.v1m .dh{height:27px;padding-top:5px}.v1m .dn{font-size:16px}.v1m .bd{display:none}
+
+/* 3日だけは縦が時間。上に「時間なし」、下に 8:00〜20:00 の枠 */
+.v3d .grid,.tw{display:flex;flex-direction:column}.tw{flex:1 1 0;min-height:0}
+.tlr,.hg{display:grid;grid-template-columns:52px repeat(3,minmax(0,1fr))}
+.tlr,.hours{scrollbar-gutter:stable;overflow:hidden}
+.th{flex:none}.th .day{border-bottom:0;min-height:0}
+.un{flex:0 1 auto;min-height:calc(var(--lh)*3);max-height:46%;grid-template-rows:minmax(0,1fr);border-bottom:2px solid var(--rule)}
+.hours{flex:1 1 0;min-height:0;overflow-y:auto}
+/* 「時間なし」と時間の枠の境目。上下に動かして割合を変える */
+.split{flex:none;height:9px;margin:-5px 0 -4px;position:relative;z-index:3;cursor:row-resize}
+.split::after{content:"";position:absolute;left:0;right:0;top:3px;height:2px}
+.split:hover::after,.split.on::after{background:var(--sat);height:3px}
+.v3d .fixed .un{flex:var(--split) 1 0px;max-height:none;min-height:0}
+.v3d .fixed .hours{flex:calc(1 - var(--split)) 1 0px}
+body.sizing,body.sizing *{cursor:row-resize!important;-webkit-user-select:none;user-select:none}
+.hg{min-height:100%;grid-template-rows:repeat(12,minmax(29px,auto)) 16px}
+.ax{font:13px/28px var(--num);color:var(--sub);text-align:right;padding-inline-end:9px;border-inline-end:1px solid var(--rule);background:var(--paper);font-variant-numeric:tabular-nums;overflow:hidden}
+.un .ax{font:12px/1.4 var(--txt);padding-top:6px}
+.hour,.hg>.ax{border-bottom:1px solid var(--rule)}
+.hg>.ax.end{font-size:11px;line-height:16px;border-bottom:0}
+.hour{background:var(--cell);border-inline-end:1px solid var(--grid);padding:0 4px 0 12px}
+.un .slot{background-color:var(--cell);border-inline-end:1px solid var(--grid)}
+.slot.past{background-color:var(--past)}
+.slot.drop{box-shadow:inset 0 0 0 2px var(--sat)}
+.hour.has{padding-bottom:6px}
+.hour.has .row.new:not(:focus-within){height:0;overflow:hidden}
+.slot:hover .row.new,.un .slot.empty .row.new{opacity:1}
+
+/* ⌘クリック・⇧クリックで選んだ行 */
+.row.sel,.row.sel:hover{background:light-dark(#dbe8fb,#22365a);box-shadow:inset 2px 0 0 var(--sat)}
+
+/* 行を長押ししてつまむ */
+.ghost{position:fixed;z-index:12;pointer-events:none;max-width:300px;padding:4px 10px;background:var(--cell);color:var(--ink);border:1px solid var(--sat);border-radius:6px;box-shadow:0 8px 22px rgba(10,16,30,.25);font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row.lift{opacity:.35}
+body.lifting,body.lifting *{cursor:grabbing!important;-webkit-user-select:none;user-select:none}
+
+/* 右クリックのメニュー */
+.menu{position:fixed;z-index:11;min-width:176px;background:var(--cell);border:1px solid var(--rule);border-radius:8px;padding:5px;box-shadow:0 10px 30px rgba(10,16,30,.22);font-size:13.5px}
+.menu[hidden]{display:none}
+.menu .mi{display:block;width:100%;text-align:start;border:0;background:none;padding:6px 10px;border-radius:5px}
+.menu .mi:hover,.menu .mi:focus-visible{background:var(--grid);outline:none}
+.menu .mi.del{color:var(--red)}
+.menu hr{border:0;border-top:1px solid var(--rule);margin:5px 4px}
+.menu .mt{padding:4px 10px;font-size:12px;color:var(--sub)}
+.menu.cal2{width:236px}
+.mc:disabled{opacity:.28;cursor:default;box-shadow:none}
+
+/* 下の案内と、取り込み・元に戻す */
+.foot{border-top:1px solid var(--rule);padding:6px 18px;font-size:12px;color:var(--sub);display:flex;gap:16px;white-space:nowrap;overflow:hidden}
+.foot span{overflow:hidden;text-overflow:ellipsis}.foot .msg{margin-inline-start:auto;flex:none}.foot .msg.bad{color:var(--red)}
+kbd{font:11px var(--num);border:1px solid var(--rule);border-radius:3px;padding:0 4px}
+.dlg{position:fixed;inset:0;background:rgba(10,16,30,.35);display:grid;place-items:center;padding:16px;z-index:9}
+.dlg[hidden]{display:none}
+.box{background:var(--cell);border:1px solid var(--rule);border-radius:10px;padding:18px;width:min(620px,100%);display:grid;gap:10px;box-shadow:0 18px 50px rgba(10,16,30,.25)}
+.box h2{margin:0;font-size:17px}.box p{margin:0;color:var(--sub);font-size:13px}
+.box textarea{width:100%;min-height:260px;font:14px/1.6 var(--txt);padding:10px;border:1px solid var(--rule);border-radius:6px;background:var(--paper);color:var(--ink)}
+.box .r{display:flex;gap:8px;justify-content:flex-end;align-items:center}
+.box .r span{margin-inline-end:auto;color:var(--sub);font-size:13px}
+.btn{height:32px;padding:0 14px;border:1px solid var(--rule);background:none;border-radius:6px}
+.btn.pri{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.toast{position:fixed;left:50%;bottom:44px;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:7px 14px;border-radius:8px;font-size:13px;display:flex;gap:12px;align-items:center;z-index:10}
+.toast[hidden]{display:none}.toast button{background:none;border:0;color:var(--hl);font-weight:600}
+
+@media(max-width:760px){
+  body{overflow:auto}.board{grid-template-columns:1fr}.split{display:none}.v3d .tw{flex:none}.v3d .fixed .un,.v3d .fixed .hours{flex:none}.board:has(.v3d){flex:none}.v3d .un{max-height:none}.inbox{border-inline-end:0;border-bottom:1px solid var(--rule);max-height:30vh}
+  .grid{grid-template-columns:1fr;grid-template-rows:none}.dows{display:none}.v3d .hours{flex:none}.day{min-height:120px;border-inline-end:0}.foot .kb{display:none}}
+@media(prefers-reduced-motion:reduce){.row.new{transition:none}}
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="ttl"><h1 id="ttl"></h1><span class="rng" id="rng"></span></div>
+  <div class="nav"><button id="prev" aria-label="前の期間">‹</button><button class="today" id="goToday">今日</button><button id="next" aria-label="次の期間">›</button></div>
+  <div class="seg" role="group" aria-label="表示する期間">
+    <button data-v="3d">3日</button><button data-v="1w">1週</button><button data-v="2w">2週</button><button data-v="1m">1か月</button>
+  </div>
+  <div class="tools">
+    <button class="carry" id="carryAll" hidden></button>
+    <button id="hideDone">完了を隠す</button>
+    <button id="impBtn">取り込む</button>
+    <button id="expBtn">テキストでコピー</button>
+  </div>
+</header>
+<main class="board">
+  <aside class="inbox"><div class="mini" id="mini"></div><div class="und" data-day=""><div class="hd"><b>未定</b><span>日付を決めていないもの</span></div><ol id="inboxList"></ol></div></aside>
+  <section class="cal" id="cal"><div class="dows" id="dows"></div><div class="grid" id="grid"></div></section>
+</main>
+<footer class="foot"><span class="kb"><kbd>Enter</kbd> 次の行　<kbd>⇧Enter</kbd> 改行　<kbd>⌘Enter</kbd> 完了　<kbd>⌥←→</kbd> 前日・翌日へ　<kbd>⌥↑↓</kbd> 並べ替え　<kbd>⌘N</kbd> 今日に書く　<kbd>⌘1〜4</kbd> 期間　<kbd>⌘</kbd><kbd>⇧</kbd>クリック 選ぶ　長押し つまむ　右クリック メニュー</span><span>「12/8 14:30」「12末」は期限〆</span><span class="msg" id="msg"></span></footer>
+
+<div class="dlg" id="imp" hidden>
+  <div class="box" role="dialog" aria-modal="true" aria-labelledby="impH">
+    <h2 id="impH">テキストを取り込む</h2>
+    <p>いつものメモをそのまま貼ってください。「12/2」のような日付だけの行が見出しになり、その下の行がその日のタスクになります。日付より前の行は「未定」に入ります。</p>
+    <textarea id="impTx" placeholder="12/2&#10;提案資料を作る&#10;メール対応&#10;&#10;12/3&#10;…"></textarea>
+    <div class="r"><span id="impInfo"></span><button class="btn" id="impNo">やめる</button><button class="btn pri" id="impGo">取り込む</button></div>
+  </div>
+</div>
+<div class="menu" id="menu" role="menu" hidden></div>
+<div class="toast" id="toast" hidden><span id="toastMsg"></span><button id="undoBtn">元に戻す</button></div>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const pad=n=>String(n).padStart(2,'0');
+const key=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const parse=k=>{const[y,m,d]=k.split('-').map(Number);return new Date(y,m-1,d)};
+const addDays=(k,n)=>{const d=parse(k);d.setDate(d.getDate()+n);return key(d)};
+const monday=k=>addDays(k,-((parse(k).getDay()+6)%7));
+const DOW='日月火水木金土';
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let TODAY=key(new Date());
+const tasks=new Map(); // id -> {t,d,done,o,at}
+const prefs={view:'2w',hideDone:false,split:null}; // split: 3日表示の「時間なし」の割合（null は自動）
+let off=0,miniOff=0,undoState=null;
+const native=window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.tb;
+
+/* ---- 期限の読み取り ---- */
+function nearYear(m,d){const t=parse(TODAY);let y=t.getFullYear();const diff=(new Date(y,m-1,d)-t)/864e5;if(diff>183)y--;else if(diff<-183)y++;return y}
+function dueOf(text){
+  const s=text.replace(/https?:\/\/\S+/g,u=>' '.repeat(u.length));let best=null; // 位置をずらさない
+  const re=/(?<![\d\/])(\d{1,2})\/(\d{1,2})(?![\d\/])(?:[ \t\u3000]*(\d{1,2}):(\d{2}))?|(?<![\d\/])(\d{1,2})末/g;let m;
+  while((m=re.exec(s))){
+    let mo,da,tm='',len=m[0].length;
+    if(m[5]){mo=+m[5];if(mo<1||mo>12)continue;da=new Date(nearYear(mo,15),mo,0).getDate()}
+    else{mo=+m[1];da=+m[2];if(mo<1||mo>12||da<1||da>31)continue;if(m[3])tm=m[3]+':'+m[4];len=(m[1]+'/'+m[2]).length}
+    const k=key(new Date(nearYear(mo,da),mo-1,da));
+    if(k>=TODAY&&(!best||k<best.k))best={k,tm,i:m.index,len,full:m[0].length};
+  }
+  return best;
+}
+const daysTo=k=>Math.round((parse(k)-parse(TODAY))/864e5);
+const urlOf=t=>{const m=t.match(/https:\/\/[^\s　）)」]+/);return m?m[0]:null};
+
+/* ---- 期間（月曜始まり） ---- */
+function range(){
+  const v=prefs.view;
+  if(v==='3d')return{s:addDays(TODAY,off*3),n:3,cols:3,rows:1};
+  if(v==='1w')return{s:addDays(monday(TODAY),off*7),n:7,cols:7,rows:1};
+  if(v==='2w')return{s:addDays(monday(TODAY),off*7),n:14,cols:7,rows:2};
+  const t=parse(TODAY),first=new Date(t.getFullYear(),t.getMonth()+off,1),last=new Date(first.getFullYear(),first.getMonth()+1,0);
+  const s=monday(key(first)),e=addDays(monday(key(last)),6),n=daysTo(e)-daysTo(s)+1;
+  return{s,n,cols:7,rows:n/7,month:first.getMonth()};
+}
+const daysOf=r=>Array.from({length:r.n},(_,i)=>addDays(r.s,i));
+function reveal(k){ // 見えない日へ移したら、その日が入るまで期間を動かす
+  for(let i=0;i<60;i++){const r=range(),e=addDays(r.s,r.n-1);if(k<r.s)off--;else if(k>e)off++;else return}
+}
+
+/* ---- 並び ---- */
+const inDay=d=>[...tasks.entries()].filter(([,x])=>x.d===d).sort((a,b)=>a[1].o-b[1].o||a[1].at-b[1].at);
+// 3日の表示では、同じ日の同じ時間の枠が並びの仲間
+const sNum=v=>v===undefined||v===null||v===''?null:+v;
+const peers=(d,s)=>inDay(d).filter(([,x])=>prefs.view!=='3d'||!d||x.s===sNum(s));
+const label=k=>{const d=parse(k);return{m:d.getMonth()+1,d:d.getDate(),dw:DOW[d.getDay()],wd:d.getDay()}};
+const md=k=>label(k).m+'/'+label(k).d;
+
+/* ---- 複数選択（書いている間は選択しない） ---- */
+const sel=new Set();let anchor=null,selDown=false;
+const paintSel=()=>document.querySelectorAll('.row[data-id]').forEach(r=>r.classList.toggle('sel',sel.has(r.dataset.id)));
+function clearSel(){if(sel.size){sel.clear();paintSel()}}
+function rowOrder(){ // 見えている行を、日 → 時間の枠 → 並び の順に
+  const g=x=>prefs.view==='3d'&&x.d?x.s??-1:0;
+  return[...document.querySelectorAll('.row[data-id]')].map(r=>r.dataset.id).filter(k=>tasks.has(k)).sort((a,b)=>{const p=tasks.get(a),q=tasks.get(b);return p.d.localeCompare(q.d)||g(p)-g(q)||p.o-q.o||p.at-q.at});
+}
+const group=id=>sel.has(id)&&sel.size>1?rowOrder().filter(k=>sel.has(k)):[id]; // つまんだ行が選択中なら、選んだもの全部
+
+/* ---- 描画 ---- */
+function rowHTML(id,x,wide){
+  const du=!x.done&&dueOf(x.t);let bd='';
+  if(du){const n=daysTo(du.k),w=n===0?'今日':n===1?'明日':md(du.k);bd=`<span class="bd${n>3?' far':''}" title="期限 ${esc(md(du.k))}${du.tm?' '+esc(du.tm):''}">〆${wide?w+(du.tm?' '+esc(du.tm):''):''}</span>`}
+  const u=urlOf(x.t);
+  return `<li class="row${x.done?' done':''}${sel.has(id)?' sel':''}" data-id="${esc(id)}"><span class="grip" draggable="true" title="ドラッグで別の日へ">⋮⋮</span><input type="checkbox" class="ck" aria-label="完了"${x.done?' checked':''}><textarea class="tx" rows="1" data-id="${esc(id)}" aria-label="タスク">${esc(x.t)}</textarea><span class="meta">${bd}${u?`<a class="lk" href="${esc(u)}" title="リンクを開く">↗</a>`:''}<button class="open" data-open="${esc(id)}" title="別ウインドウで全文を開く" aria-label="別ウインドウで全文を開く">⤢</button></span></li>`;
+}
+const newRow=(d,s)=>`<li class="row new"><span></span><textarea class="tx" rows="1" data-new="${d}" data-s="${s??''}" placeholder="＋ 書く" aria-label="新しいタスク"></textarea><span></span></li>`;
+const listHTML=d=>{const wide=!d||prefs.view==='3d';return inDay(d).filter(([,x])=>!(prefs.hideDone&&x.done)).map(([id,x])=>rowHTML(id,x,wide)).join('')+newRow(d)};
+function dayParts(k,r){
+  const l=label(k),all=inDay(k),open=all.filter(([,x])=>!x.done).length;
+  let cls='day';if(k<TODAY)cls+=' past';if(k===TODAY)cls+=' today';if(l.wd===6)cls+=' sa';if(l.wd===0)cls+=' su';
+  if(r.month!=null&&l.m-1!==r.month)cls+=' out';if(!all.length)cls+=' empty';
+  const num=(l.d===1||k===r.s?l.m+'/':'')+l.d;
+  const dw=prefs.view==='3d'?l.dw+'曜':'';
+  const dues=[...tasks.entries()].filter(([,x])=>!x.done&&x.d!==k&&dueOf(x.t)?.k===k);
+  const dueH=dues.length?`<div class="dues">${dues.map(([id,x])=>{const du=dueOf(x.t);return `<button data-jump="${esc(id)}" title="${esc(x.t)}"><b>〆${du.tm?' '+esc(du.tm):''}</b><span>${esc(x.t)}</span></button>`}).join('')}</div>`:'';
+  const carry=k<TODAY&&open?`<button class="carry1" data-carry="${k}">残り${open}件を今日へ</button>`:'';
+  const head=`<div class="dh"><span class="dt"><span class="dn">${num}</span><span class="dw">${dw}</span></span><span class="ct${open>=8?' many':''}" title="未完了 ${open}件">${open||''}</span></div>${carry}`;
+  return{cls,head,dueH};
+}
+function dayHTML(k,r){const p=dayParts(k,r);return `<div class="${p.cls}" data-day="${k}">${p.head}<div class="body" data-day="${k}"><ol>${listHTML(k)}</ol>${p.dueH}</div></div>`}
+const HOURS=Array.from({length:12},(_,i)=>8+i); // 8:00〜19:00 の枠（20:00 で終わる）
+function timelineHTML(days,r){
+  const slot=(k,h,cls,tail)=>{
+    const rows=inDay(k).filter(([,x])=>x.s===h&&!(prefs.hideDone&&x.done)).map(([id,x])=>rowHTML(id,x,true)).join('');
+    return `<div class="slot ${cls}${k<TODAY?' past':''}${rows?' has':' empty'}" data-day="${k}" data-s="${h??''}"><ol>${rows}${newRow(k,h)}</ol>${tail||''}</div>`;
+  };
+  const ps=days.map(k=>dayParts(k,r));
+  return `<div class="tlr th"><span class="ax"></span>${days.map((k,i)=>`<div class="${ps[i].cls}" data-day="${k}">${ps[i].head}</div>`).join('')}</div>`
+    +`<div class="tw${prefs.split?' fixed':''}" id="tw"${prefs.split?` style="--split:${prefs.split}"`:''}><div class="tlr un"><span class="ax">時間<br>なし</span>${days.map((k,i)=>slot(k,null,'body',ps[i].dueH)).join('')}</div>`
+    +`<div class="split" id="split" role="separator" aria-orientation="horizontal" title="上下に動かして割合を変える（ダブルクリックで元に戻す）"></div><div class="hours" id="hours"><div class="hg">${HOURS.map(h=>`<span class="ax">${h}:00</span>`+days.map(k=>slot(k,h,'hour')).join('')).join('')}<span class="ax end">20:00</span></div></div></div>`;
+}
+function monthHTML(first,attr,nav,cellCls,dis){ // 小さな月カレンダーの格子（左上と右クリックで共用）
+  const last=new Date(first.getFullYear(),first.getMonth()+1,0),s=monday(key(first)),e=addDays(monday(key(last)),6);
+  const cnt={};for(const x of tasks.values())if(!x.done&&x.d)cnt[x.d]=(cnt[x.d]||0)+1;
+  let cells='';
+  for(let k=s;k<=e;k=addDays(k,1)){
+    const l=label(k),n=cnt[k]||0;let c='mc';
+    if(l.m-1!==first.getMonth())c+=' out';if(k===TODAY)c+=' td';if(cellCls(k))c+=' iv';if(l.wd===6)c+=' sa';if(l.wd===0)c+=' su';
+    cells+=`<button class="${c}" ${attr}="${k}"${dis&&dis(k)?' disabled':''} title="${l.m}/${l.d}（${l.dw}）${n?' 未完了'+n+'件':''}"><span>${l.d}</span>${n?`<i class="${n>=8?'many':''}"></i>`:''}</button>`;
+  }
+  return `<div class="mh"><button ${nav}="-1" aria-label="前の月">‹</button><b>${first.getFullYear()}年${first.getMonth()+1}月</b><button ${nav}="1" aria-label="次の月">›</button></div><div class="mg">${'月火水木金土日'.split('').map((c,i)=>`<span class="${i===5?'sa':i===6?'su':''}">${c}</span>`).join('')}${cells}</div>`;
+}
+function miniHTML(r,days,mid){
+  const a=days[0],b=days[days.length-1];
+  return monthHTML(new Date(mid.getFullYear(),mid.getMonth()+miniOff,1),'data-mini','data-mnav',k=>k>=a&&k<=b);
+}
+let miniArgs=null;
+const drawMini=()=>{if(miniArgs)$('#mini').innerHTML=miniHTML(...miniArgs)};
+function markLong(){document.querySelectorAll('.row[data-id]').forEach(r=>{const t=r.querySelector('textarea.tx');if(t&&!r.contains(document.activeElement))r.classList.toggle('long',t.scrollHeight>t.clientHeight+2)})}
+function render(focus){
+  TODAY=key(new Date());
+  const r=range(),days=daysOf(r),e=days[days.length-1];
+  const mid=parse(r.month!=null?addDays(r.s,14):days[Math.floor(days.length/2)]);
+  $('#ttl').innerHTML=`${mid.getMonth()+1}<small>月</small>`;
+  $('#rng').textContent=`${mid.getFullYear()}年　${md(r.s)} 〜 ${md(e)}`;
+  const sc={};document.querySelectorAll('.body[data-day]').forEach(b=>sc[b.dataset.day]=b.scrollTop);const ib=$('#inboxList').scrollTop,hs=$('#hours')?.scrollTop||0;
+  const cal=$('#cal');cal.className='cal v'+prefs.view+(r.cols===3?' cols3':'');cal.style.setProperty('--cols',r.cols);cal.style.setProperty('--rows',r.rows);
+  $('#dows').innerHTML=prefs.view==='3d'?'':'月火水木金土日'.split('').map((c,i)=>`<span class="${i===5?'sa':i===6?'su':''}">${c}</span>`).join('');
+  $('#grid').innerHTML=prefs.view==='3d'?timelineHTML(days,r):days.map(k=>dayHTML(k,r)).join('');
+  $('#inboxList').innerHTML=listHTML('');
+  document.querySelectorAll('.body[data-day]').forEach(b=>{if(sc[b.dataset.day])b.scrollTop=sc[b.dataset.day]});$('#inboxList').scrollTop=ib;if($('#hours'))$('#hours').scrollTop=hs;
+  document.querySelectorAll('.seg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===prefs.view));
+  const late=[...tasks.values()].filter(x=>x.d&&x.d<TODAY&&!x.done).length;
+  const cb=$('#carryAll');cb.hidden=!late;cb.textContent=`過去の残り${late}件を今日へ`;
+  $('#hideDone').textContent=prefs.hideDone?'完了を表示':'完了を隠す';
+  miniArgs=[r,days,mid];drawMini();
+  if(!CSS.supports('field-sizing','content'))document.querySelectorAll('textarea.tx').forEach(grow);
+  const vis=new Set(rowOrder());for(const k of [...sel])if(!vis.has(k))sel.delete(k); // 見えなくなった行は選択から外す
+  markLong();
+  if(focus)focusTask(focus.id,focus.pos,focus.newDay,focus.newS);
+}
+function grow(el){el.style.height='auto';el.style.height=el.scrollHeight+'px'}
+function focusTask(id,pos,newDay,newS){
+  const ns=prefs.view==='3d'&&newDay?newS??'':'';
+  const el=id?document.querySelector(`textarea[data-id="${CSS.escape(id)}"]`):document.querySelector(`textarea[data-new="${newDay}"][data-s="${ns}"]`);
+  if(!el)return;el.focus({preventScroll:true});const p=pos==null?el.value.length:Math.min(pos,el.value.length);el.setSelectionRange(p,p);
+  el.scrollIntoView({block:'nearest'});
+}
+
+/* ---- 保存（Mac のファイルへ） ---- */
+let saveT=null;
+function status(msg,bad){const s=$('#msg');s.textContent=msg;s.classList.toggle('bad',!!bad);clearTimeout(status.t);if(msg&&!bad)status.t=setTimeout(()=>s.textContent='',4000)}
+window.tbStatus=status;
+function serialize(){return JSON.stringify({version:1,saved:Date.now(),prefs,tasks:[...tasks].map(([id,x])=>({id,...x}))})}
+function flushNow(ret){clearTimeout(saveT);saveT=null;const s=serialize();if(ret)return s;if(native)native.postMessage({type:'save',data:s});else{try{localStorage.setItem('tb-local',s)}catch(e){}}return true}
+window.flushNow=flushNow;
+function save(){clearTimeout(saveT);saveT=setTimeout(()=>flushNow(),400)}
+function snapshot(){return new Map([...tasks].map(([k,v])=>[k,{...v}]))}
+function commit(prev,msg){
+  save();
+  if(!msg){undoState=null;$('#toast').hidden=true;return} // 行の分割・結合・並べ替えのあとは、前の操作に戻さない
+  if(msg){
+    undoState=new Map();for(const k of new Set([...prev.keys(),...tasks.keys()]))if(JSON.stringify(prev.get(k))!==JSON.stringify(tasks.get(k)))undoState.set(k,{was:prev.get(k),now:tasks.has(k)?{...tasks.get(k)}:null});
+    $('#toastMsg').textContent=msg;$('#toast').hidden=false;clearTimeout(commit.t);commit.t=setTimeout(()=>$('#toast').hidden=true,6000)}
+}
+$('#undoBtn').onclick=()=>{if(!undoState)return; // その操作で変わった項目だけを戻す。あとから書き足したものには触らない
+  for(const[k,{was,now}]of undoState){
+    const x=tasks.get(k);
+    if(!was){if(x&&x.t===now.t)remove(k);continue}
+    if(!now){if(!x)tasks.set(k,{...was});continue}
+    if(!x)continue;
+    const t=x.t;for(const f of Object.keys(was))if(was[f]!==now[f]&&x[f]===now[f])x[f]=was[f];
+    if(native&&x.t!==t)native.postMessage({type:'setEditor',id:k,text:x.t});
+  }
+  undoState=null;save();$('#toast').hidden=true;render()};
+const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+function create(d,t,o,s=null){const id=newId();tasks.set(id,{t,d,done:false,o,at:Date.now(),s:d?sNum(s):null});return id}
+function remove(id){tasks.delete(id);if(native)native.postMessage({type:'closeEditor',id})} // 開いている別ウインドウも閉じる
+function reorder(d){inDay(d).forEach(([,x],i)=>x.o=i)}
+function seat(id,d,pos){ // その日全体に重複のない順番を振り直して、pos 番目に入れる
+  const ids=inDay(d).map(([k])=>k).filter(k=>k!==id);ids.splice(pos(ids),0,id);ids.forEach((k,i)=>tasks.get(k).o=i);
+}
+const lastO=d=>{const l=inDay(d);return l.length?l[l.length-1][1].o:-1};
+
+/* ---- 書く ---- */
+const board=$('.board');
+board.addEventListener('compositionend',e=>{if(e.target.dataset.new!==undefined)onInput(e.target,false)});
+board.addEventListener('input',e=>{if(e.target.matches('textarea.tx'))onInput(e.target,e.isComposing)});
+function onInput(el,composing){
+  if(el.dataset.new!==undefined){ // 新しい行に書き始めた（日本語の変換中は待つ）
+    if(composing||!el.value.trim())return;
+    const d=el.dataset.new,v=el.value,id=create(d,v,lastO(d)+1,el.dataset.s);save();render({id,pos:v.length});return;
+  }
+  const x=tasks.get(el.dataset.id);if(!x)return;
+  x.t=el.value;if(!CSS.supports('field-sizing','content'))grow(el);save();
+}
+board.addEventListener('keydown',e=>{
+  const el=e.target;if(!el.matches('textarea.tx'))return;
+  if(e.isComposing||e.keyCode===229)return;
+  const isNew=el.dataset.new!==undefined,id=el.dataset.id,x=tasks.get(id);
+  const d=isNew?el.dataset.new:x.d,sl=isNew?sNum(el.dataset.s):x.s,list=peers(d,sl),i=isNew?list.length:list.findIndex(([k])=>k===id);
+  const s=el.selectionStart,ePos=el.selectionEnd;
+  if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){if(!isNew){e.preventDefault();toggle(id)}return}
+  if(e.key==='Enter'&&e.shiftKey)return; // 行の中で改行
+  if(e.key==='Enter'){
+    e.preventDefault();if(isNew)return;
+    const prev=snapshot(),tail=el.value.slice(ePos);x.t=el.value.slice(0,s);
+    const nid=create(d,tail,x.o,sl);seat(nid,d,ids=>ids.indexOf(id)+1);commit(prev);render({id:nid,pos:0});return;
+  }
+  if(e.key==='Backspace'&&!isNew&&s===0&&ePos===0){
+    if(!el.value){e.preventDefault();const prev=snapshot();remove(id);commit(prev,'1件消しました');const p=list[i-1];render(p?{id:p[0]}:{newDay:d,newS:sl});return}
+    if(i>0){e.preventDefault();const prev=snapshot(),p=list[i-1][1],pos=p.t.length;p.t+=x.t;remove(id);commit(prev);render({id:list[i-1][0],pos});return}
+  }
+  if(e.altKey&&(e.key==='ArrowLeft'||e.key==='ArrowRight')&&!isNew){e.preventDefault();move(id,e.key==='ArrowRight'?1:-1,s);return}
+  if(e.altKey&&(e.key==='ArrowUp'||e.key==='ArrowDown')&&!isNew){
+    e.preventDefault();const j=i+(e.key==='ArrowUp'?-1:1);if(j<0||j>=list.length)return;
+    const prev=snapshot();reorder(d);const o=list[j][1].o;list[j][1].o=x.o;x.o=o;commit(prev);render({id,pos:s});return;
+  }
+  if(e.key==='ArrowUp'&&s===0&&ePos===0&&i>0){e.preventDefault();focusTask(list[i-1][0]);return}
+  if(e.key==='ArrowDown'&&s===el.value.length){e.preventDefault();if(i+1<list.length)focusTask(list[i+1][0],0);else if(!isNew)focusTask(null,0,d,sl)}
+});
+// 複数行の貼り付けは、1行ずつ別のタスクにする
+board.addEventListener('paste',e=>{
+  const el=e.target;if(!el.matches||!el.matches('textarea.tx'))return;
+  const txt=e.clipboardData?e.clipboardData.getData('text/plain'):'';if(!txt.includes('\n'))return;
+  const parts=txt.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);if(!parts.length)return;
+  e.preventDefault();const prev=snapshot();let last=null;
+  if(el.dataset.new!==undefined){const d=el.dataset.new;for(const p of parts)last=create(d,p,lastO(d)+1,el.dataset.s)}
+  else{const x=tasks.get(el.dataset.id);x.t=el.value.slice(0,el.selectionStart)+parts[0]+el.value.slice(el.selectionEnd);last=el.dataset.id;
+    const rest=parts.slice(1);rest.forEach(p=>{const n=create(x.d,p,x.o,x.s),a=last;seat(n,x.d,ids=>ids.indexOf(a)+1);last=n})}
+  commit(prev,parts.length+'行を貼り付けました');render({id:last});
+});
+// 長いタスクは別ウインドウで開く
+function openEditor(id){
+  const x=tasks.get(id);if(!x)return;
+  const head=(x.d?md(x.d)+'（'+label(x.d).dw+'）':'未定')+'　'+x.t.split('\n')[0].slice(0,28);
+  if(native){native.postMessage({type:'openEditor',id,text:x.t,title:head});return}
+  focusTask(id);
+}
+let extT=null;
+window.tbSetText=(id,text)=>{const x=tasks.get(id);if(!x||x.t===text)return;x.t=text;save();clearTimeout(extT);extT=setTimeout(()=>render(),250)};
+board.addEventListener('mousedown',e=>{
+  const t=e.target;if(!t.matches||!t.matches('textarea.tx'))return;
+  if(e.button!==0||e.ctrlKey)return; // 右クリックはメニュー
+  const r=t.closest('.row.long');if(!r||document.activeElement===t)return;
+  e.preventDefault(); // 開くのは離したとき（長押しならつまむ）
+});
+board.addEventListener('focusout',e=>{const r=e.target.closest&&e.target.closest('.row[data-id]');if(r)requestAnimationFrame(markLong)});
+let rz=null;window.addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(markLong,150)});
+function toggle(id){const prev=snapshot(),x=tasks.get(id);x.done=!x.done;commit(prev,x.done?'完了にしました':'未完了に戻しました');render({id})}
+function move(id,n,pos){
+  const prev=snapshot(),x=tasks.get(id),to=x.d?addDays(x.d,n):(n>0?TODAY:'');if(to===x.d)return;
+  x.o=lastO(to)+1;x.d=to;if(!to)x.s=null;if(to)reveal(to);
+  commit(prev,`${to?md(to):'未定'}へ移しました`);render({id,pos});
+}
+board.addEventListener('click',e=>{
+  const t=e.target;
+  if(t.matches('.ck')){toggle(t.closest('.row').dataset.id);return}
+  const lg=!e.ctrlKey&&t.matches('textarea.tx')&&document.activeElement!==t&&!e.metaKey&&!e.shiftKey&&t.closest('.row.long');if(lg){openEditor(lg.dataset.id);return}
+  const op=t.closest('[data-open]');if(op){openEditor(op.dataset.open);return}
+  const mn=t.closest('[data-mnav]');if(mn){miniOff+=+mn.dataset.mnav;drawMini();return}
+  const mc=t.closest('[data-mini]');if(mc){reveal(mc.dataset.mini);miniOff=0;render();return}
+  const c=t.closest('[data-carry]');if(c){carry(x=>x.d===c.dataset.carry);return}
+  const j=t.closest('[data-jump]');if(j){const x=tasks.get(j.dataset.jump);if(x&&x.d)reveal(x.d);render({id:j.dataset.jump});return}
+  if(t.closest('a.lk,.row'))return;
+  const b=t.closest('.body,.hour,#inboxList');if(b)focusTask(null,0,b.dataset.day??'',b.dataset.s); // 空いた所を押すと、その日の最後に書ける
+});
+function carry(pred){
+  const prev=snapshot();let base=lastO(TODAY),n=0;
+  for(const x of [...tasks.values()].filter(x=>x.d&&x.d<TODAY&&!x.done&&pred(x)).sort((a,b)=>a.d.localeCompare(b.d)||a.o-b.o)){x.d=TODAY;x.o=++base;x.s=null;n++}
+  commit(prev,`${n}件を今日へ移しました`);reveal(TODAY);render();
+}
+$('#carryAll').onclick=()=>carry(()=>true);
+$('#hideDone').onclick=()=>{prefs.hideDone=!prefs.hideDone;save();render()};
+function setView(v){if(prefs.view===v)return;prefs.view=v;off=0;miniOff=0;save();render()}
+document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>setView(b.dataset.v));
+$('#prev').onclick=()=>{off--;miniOff=0;render()};$('#next').onclick=()=>{off++;miniOff=0;render()};$('#goToday').onclick=()=>{off=0;miniOff=0;render()};
+document.addEventListener('keydown',e=>{
+  if(!(e.metaKey||e.ctrlKey)||e.altKey||e.shiftKey)return;
+  const v={'1':'3d','2':'1w','3':'2w','4':'1m'}[e.key];
+  if(v){e.preventDefault();setView(v);return}
+  if(e.key==='n'){e.preventDefault();off=0;render({newDay:TODAY})}
+});
+
+/* ---- ドラッグで別の日へ ---- */
+let dragId=null;
+board.addEventListener('dragstart',e=>{const g=e.target.closest&&e.target.closest('.grip'),row=g&&g.closest('.row[data-id]');if(!row)return;dragId=row.dataset.id;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',group(dragId).map(k=>tasks.get(k).t).join('\n'));e.dataTransfer.setDragImage(row,10,10)});
+const zone=t=>t.closest&&(t.closest('[data-mini]')||t.closest('.slot')||t.closest('.day')||t.closest('.und'));
+let flipT=null,flipEl=null;
+function hover(t){
+  const nv=t&&t.closest&&t.closest('[data-mnav]'); // 矢印の上で少し止めると月をめくる
+  if(nv!==flipEl){clearTimeout(flipT);if(flipEl)flipEl.classList.remove('drop');flipEl=nv;if(nv){nv.classList.add('drop');flipT=setTimeout(()=>{miniOff+=+nv.dataset.mnav;flipEl=null;drawMini()},450)}}
+  const z=t&&zone(t);document.querySelectorAll('.drop').forEach(x=>x!==z&&x!==nv&&x.classList.remove('drop'));if(z)z.classList.add('drop');
+  return z;
+}
+board.addEventListener('dragover',e=>{if(dragId&&hover(e.target))e.preventDefault()});
+board.addEventListener('dragleave',e=>{const z=zone(e.target);if(z&&!z.contains(e.relatedTarget))z.classList.remove('drop')});
+board.addEventListener('drop',e=>{const z=zone(e.target);if(!dragId||!z)return;e.preventDefault();dropAt(z,e.clientY)});
+function dropAt(z,y){
+  z.classList.remove('drop');
+  const d=z.dataset.mini??z.dataset.day,prev=snapshot(),ids=group(dragId),slot=z.matches('.slot');
+  const after=[...z.querySelectorAll('.row[data-id]')].find(r=>!ids.includes(r.dataset.id)&&y<r.getBoundingClientRect().top+r.offsetHeight/2);
+  let h=null;
+  ids.forEach((id,i)=>{
+    const x=tasks.get(id),ns=h=slot?sNum(z.dataset.s):d?x.s:null; // 時間の枠に落としたときだけ時間が変わる
+    const rest=ids.slice(i),list=peers(d,ns).filter(([k])=>!rest.includes(k)),last=list.length?list[list.length-1][0]:null;
+    x.d=d;x.s=ns;seat(id,d,l=>after?l.indexOf(after.dataset.id):last?l.indexOf(last)+1:l.length);
+  });
+  dragId=null;clearSel();commit(prev,`${ids.length>1?ids.length+'件を':''}${d?md(d):'未定'}${slot&&h!=null?' '+h+':00':''}へ移しました`);render();
+}
+function endDrag(){dragId=null;clearTimeout(flipT);flipEl=null;document.querySelectorAll('.drop').forEach(x=>x.classList.remove('drop'))}
+board.addEventListener('dragend',endDrag);
+
+/* ---- 「時間なし」と時間の枠の割合を変える ---- */
+let sz=null;
+board.addEventListener('mousedown',e=>{
+  if(e.button!==0||e.target.id!=='split')return;e.preventDefault();
+  const un=$('.un').getBoundingClientRect(),q=$('#tw').getBoundingClientRect();
+  sz={top:q.top,h:q.height,d:e.clientY-un.bottom,y:e.clientY,moved:false};
+  e.target.classList.add('on');document.body.classList.add('sizing');
+});
+document.addEventListener('mousemove',e=>{
+  if(!sz)return;if(!e.buttons){endSize();return}e.preventDefault();
+  if(!sz.moved&&Math.abs(e.clientY-sz.y)<3)return;sz.moved=true;
+  const m=Math.min(.4,60/sz.h); // どちらの段も2行ぶんは残す
+  prefs.split=+Math.max(m,Math.min(1-m,(e.clientY-sz.d-sz.top)/sz.h)).toFixed(4);
+  const w=$('#tw');w.classList.add('fixed');w.style.setProperty('--split',prefs.split);
+},true);
+function endSize(){if(!sz)return;const mv=sz.moved;sz=null;document.body.classList.remove('sizing');$('#split')?.classList.remove('on');if(mv)save()}
+document.addEventListener('mouseup',endSize,true);window.addEventListener('blur',endSize);
+board.addEventListener('dblclick',e=>{if(e.target.id==='split'){prefs.split=null;save();render()}});
+
+/* ---- ⌘クリックで1つずつ、⇧クリックで範囲を選ぶ ---- */
+board.addEventListener('mousedown',e=>{
+  if(e.button!==0||e.ctrlKey)return;
+  const t=e.target,r=t.closest&&t.closest('.row[data-id]'),id=r&&r.dataset.id;
+  selDown=false;
+  if(t.closest&&(t.closest('.ck,a')||t.closest('button')&&!e.metaKey&&!e.shiftKey))return;
+  if(!r||t.closest('.grip')){if(!r||!sel.has(id))clearSel();return}
+  if(!e.metaKey&&!e.shiftKey){if(!sel.has(id))clearSel();anchor=id;return} // 長いタスクも、押した行が⇧の起点になる
+  const a=document.activeElement;
+  if(e.shiftKey&&!e.metaKey&&a===r.querySelector('textarea.tx'))return; // 書いている行の中では、文字の範囲選択
+  e.preventDefault();selDown=true;if(a&&a.matches('textarea'))a.blur();
+  if(e.shiftKey){
+    // 3日の表示では、「時間なし」どうし・時間の枠どうしの範囲は、その段の中だけにする
+    const tm=k=>prefs.view==='3d'&&tasks.get(k)?.d?tasks.get(k).s!=null:null,w=tm(anchor)===tm(id)?tm(id):null;
+    const l=rowOrder().filter(k=>w===null||tm(k)===w||k===id||k===anchor),i=l.indexOf(anchor),j=l.indexOf(id);
+    if(!e.metaKey)sel.clear();
+    if(i<0){anchor=id;sel.add(id)}else l.slice(Math.min(i,j),Math.max(i,j)+1).forEach(k=>sel.add(k));
+  }else{sel.has(id)?sel.delete(id):sel.add(id);anchor=id}
+  paintSel();
+},true);
+// 押した行と離した行がずれても、空きを押した扱いにしない（選択が消えるのを防ぐ）
+document.addEventListener('mouseup',()=>{if(selDown){selDown=false;lpEat=true;setTimeout(()=>lpEat=false,0)}},true);
+board.addEventListener('focusin',e=>{if(e.target.matches('textarea.tx')){clearSel();if(e.target.dataset.id)anchor=e.target.dataset.id}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented)clearSel()});
+
+/* ---- 行のどこでも長押しでつまむ（書いている行では、文字の選択を優先する） ---- */
+const HOLD=320;let lp=null,lpEat=false;
+board.addEventListener('mousedown',e=>{
+  if(e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||lp)return;
+  const r=e.target.closest&&e.target.closest('.row[data-id]');
+  if(!r||e.target.closest('.ck,.grip,a,button')||document.activeElement===r.querySelector('textarea.tx'))return;
+  const multi=sel.has(r.dataset.id);if(multi)e.preventDefault(); // 選んだ行は、押してそのまま動かせばつまめる
+  lp={multi,id:r.dataset.id,x:e.clientX,y:e.clientY,px:e.clientX,py:e.clientY,on:false,moved:false,long:r.classList.contains('long'),t:setTimeout(liftRow,HOLD)};
+});
+function liftRow(){
+  if(!lp||!tasks.has(lp.id)){lp=null;return}
+  const r=document.querySelector(`.row[data-id="${CSS.escape(lp.id)}"]`);if(!r){lp=null;return}
+  lp.on=true;dragId=lp.id;
+  const a=document.activeElement;if(a&&a.matches('textarea'))a.blur();
+  const ta=r.querySelector('textarea.tx'),c=ta.cloneNode();c.value=ta.value;ta.replaceWith(c);getSelection().removeAllRanges(); // 押したときに始まった文字の選択を止める
+  const gs=group(lp.id);document.querySelectorAll('.row[data-id]').forEach(q=>{if(gs.includes(q.dataset.id))q.classList.add('lift')});document.body.classList.add('lifting');
+  const g=lp.g=document.createElement('div');g.className='ghost';g.textContent=(gs.length>1?gs.length+'件　':'')+(tasks.get(gs[0]).t.split('\n')[0]||'（空の行）');document.body.append(g);
+  moveGhost();lp.tick=setInterval(edgeScroll,30);
+}
+function moveGhost(){lp.g.style.left=Math.min(lp.px+12,innerWidth-lp.g.offsetWidth-6)+'px';lp.g.style.top=Math.min(lp.py+10,innerHeight-lp.g.offsetHeight-6)+'px'}
+const under=()=>document.elementFromPoint(lp.px,lp.py);
+function edgeScroll(){ // 欄の上下の端では、自動で送る
+  if(!lp||!lp.moved)return;const u=under(),b=u&&u.closest('.hours,.body,#inboxList');if(!b)return;
+  const q=b.getBoundingClientRect(),v=lp.py<q.top+24?-7:lp.py>q.bottom-24?7:0;if(v){b.scrollTop+=v;hover(under())}
+}
+function stopLift(){
+  if(!lp)return;clearTimeout(lp.t);clearInterval(lp.tick);if(lp.g)lp.g.remove();
+  document.body.classList.remove('lifting');document.querySelectorAll('.row.lift').forEach(r=>r.classList.remove('lift'));
+  lp=null;endDrag();
+}
+document.addEventListener('mousemove',e=>{
+  if(!lp)return;lp.px=e.clientX;lp.py=e.clientY;
+  const far=Math.hypot(lp.px-lp.x,lp.py-lp.y)>5;
+  if(!lp.on&&far&&e.buttons&&lp.multi){clearTimeout(lp.t);liftRow();if(!lp)return}
+  if(!lp.on){if(far||!e.buttons)stopLift();return}
+  e.preventDefault();if(!e.buttons){stopLift();render();return}
+  if(far)lp.moved=true;moveGhost();if(lp.moved)hover(under());
+},true);
+document.addEventListener('mouseup',e=>{
+  if(!lp||e.button!==0)return;
+  if(!lp.on){const{multi,id,long}=lp;stopLift();if(multi){clearSel();if(!long)focusTask(id)}return} // 選んだ行をふつうに押したら、その行を書く
+  e.preventDefault();lpEat=true;setTimeout(()=>lpEat=false,0); // このあとに出るクリックは使わない
+  const{id,moved,long,multi}=lp,u=under(),z=moved&&u&&zone(u);
+  if(z){const y=lp.py;clearInterval(lp.tick);dropAt(z,y);stopLift();return}
+  stopLift();render();
+  if(!moved&&!multi)long?openEditor(id):focusTask(id); // 動かさずに離したら、ふつうのクリックと同じ
+},true);
+document.addEventListener('click',e=>{if(lpEat){lpEat=false;e.stopPropagation();e.preventDefault()}},true);
+document.addEventListener('keydown',e=>{if(lp&&lp.on){e.preventDefault();e.stopPropagation();if(e.key==='Escape'){stopLift();render()}}else if(lp)stopLift()},true);
+window.addEventListener('blur',()=>{if(lp){const on=lp.on;stopLift();if(on)render()}});
+
+/* ---- 右クリック: 別の日へ移す・期限を変更・削除 ---- */
+const menu=$('#menu');let mIds=[],mKeep=[],mMode='',mOff=0,mBack=null,mSel=false,mPre=null;
+const canDue=k=>k>=TODAY&&key(new Date(nearYear(label(k).m,label(k).d),label(k).m-1,label(k).d))===k; // 文に書いて同じ日に読み戻せる日だけ
+function menuMain(){mMode='';menu.className='menu';menu.innerHTML=`<button class="mi" role="menuitem" data-m="day">別の日へ移す</button><button class="mi" role="menuitem" data-m="due">期限〆を変更</button><hr><button class="mi del" role="menuitem" data-m="del">削除${mIds.length>1?'（'+mIds.length+'件）':''}</button>`}
+function menuCal(){
+  const xs=mIds.map(k=>tasks.get(k)).filter(Boolean),ks=new Set(xs.map(x=>mMode==='due'?dueOf(x.t)?.k:x.d)),du=xs.some(x=>dueOf(x.t)),cur=ks.size===1?[...ks][0]:null,t=parse(cur||TODAY),first=new Date(t.getFullYear(),t.getMonth()+mOff,1);
+  menu.className='menu cal2';
+  menu.innerHTML=`<div class="mt">${mMode==='due'?'期限〆の日付':'移す先の日'}${mIds.length>1?'（'+mIds.length+'件）':''}</div>`+monthHTML(first,'data-pick','data-pnav',k=>k===cur,mMode==='due'?k=>!canDue(k):null)
+    +(mMode==='due'?(du?'<hr><button class="mi" data-pick="">期限を消す</button>':''):(xs.some(x=>x.d)?'<hr><button class="mi" data-pick="">未定へ</button>':''));
+}
+function placeMenu(x,y){menu.hidden=false;const w=menu.offsetWidth,h=menu.offsetHeight;menu.style.left=Math.max(6,Math.min(x,innerWidth-w-6))+'px';menu.style.top=Math.max(6,Math.min(y,innerHeight-h-6))+'px'}
+function closeMenu(back){if(menu.hidden)return;menu.hidden=true;mIds=[];if(back&&mBack&&mBack.el.isConnected){mBack.el.focus({preventScroll:true});mBack.el.setSelectionRange(mBack.a,mBack.b)}mBack=null}
+// WebKit は右クリックで単語を選ぶので、押す前の選択を覚えておく
+board.addEventListener('mousedown',e=>{
+  if(e.button!==2&&!(e.button===0&&e.ctrlKey))return;
+  const t=e.target,ta=t.matches&&t.matches('textarea.tx');mKeep=[...sel];
+  const ac=document.activeElement;mPre=ac&&ac.matches('textarea.tx')?{el:ac,a:ac.selectionStart,b:ac.selectionEnd}:null;
+  mSel=!!(ta&&document.activeElement===t&&t.selectionStart!==t.selectionEnd);
+  if(!mSel&&t.closest&&t.closest('.row[data-id]'))e.preventDefault();
+},true);
+board.addEventListener('contextmenu',e=>{
+  const r=e.target.closest&&e.target.closest('.row[data-id]');if(!r||mSel)return; // 文字を選んでいるときは Mac 標準のメニュー
+  e.preventDefault();closeMenu();mOff=0;
+  const id=r.dataset.id;if(mKeep.length>1&&mKeep.includes(id)){sel.clear();mKeep.forEach(k=>sel.add(k));paintSel()}else clearSel();
+  mIds=group(id);
+  // WebKit が付けたフォーカスと単語の選択を、押す前に戻す
+  const ta=r.querySelector('textarea.tx');if(ta&&(!mPre||mPre.el!==ta)){ta.setSelectionRange(ta.value.length,ta.value.length);ta.blur()}
+  if(mPre&&mPre.el.isConnected)mPre.el.setSelectionRange(mPre.a,mPre.b);
+  mBack=mPre;
+  menuMain();placeMenu(e.clientX,e.clientY);menu.querySelector('button').focus({preventScroll:true});
+});
+menu.addEventListener('contextmenu',e=>e.preventDefault());
+menu.addEventListener('mousedown',e=>{if(!e.target.closest('button:not(:disabled)'))e.preventDefault()});
+document.addEventListener('keydown',e=>{if(menu.hidden)return;if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeMenu(true)}else if((e.metaKey||e.ctrlKey)&&!/^(Meta|Control)$/.test(e.key))closeMenu()},true);
+menu.addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b||b.disabled)return;
+  const ids=mIds.filter(k=>tasks.has(k));if(!ids.length){closeMenu();return}
+  if(b.dataset.m==='del'){closeMenu();const prev=snapshot();clearSel();ids.forEach(remove);commit(prev,ids.length+'件削除しました');render();return}
+  if(b.dataset.m){mMode=b.dataset.m;mOff=0;menuCal();placeMenu(parseFloat(menu.style.left),parseFloat(menu.style.top));(menu.querySelector('.mc.iv:not(:disabled)')||menu.querySelector('.mc.td:not(:disabled)')||menu.querySelector('.mc:not(:disabled)'))?.focus({preventScroll:true});return}
+  if(b.dataset.pnav){mOff+=+b.dataset.pnav;menuCal();placeMenu(parseFloat(menu.style.left),parseFloat(menu.style.top));menu.querySelector(`[data-pnav="${b.dataset.pnav}"]`).focus();return}
+  if(b.dataset.pick!==undefined){const k=b.dataset.pick,mode=mMode;closeMenu();clearSel();mode==='due'?setDue(ids,k):moveTo(ids,k)}
+});
+menu.addEventListener('keydown',e=>{
+  const step={ArrowUp:-1,ArrowDown:1,ArrowLeft:-1,ArrowRight:1}[e.key];if(!step)return;e.preventDefault();
+  const pick=mMode&&document.activeElement.matches('.mc'),list=[...menu.querySelectorAll(pick?'.mc':'button:not(:disabled)')],i=list.indexOf(document.activeElement);
+  let j=list[i+step*(pick&&/Up|Down/.test(e.key)?7:1)];
+  if(pick&&(!j||j.disabled))j=e.key==='ArrowDown'?menu.querySelector('.mi'):e.key==='ArrowUp'?menu.querySelector('[data-pnav]'):null; // 格子の外は、月の矢印か下の項目へ
+  if(j&&!j.disabled)j.focus({preventScroll:true});
+});
+document.addEventListener('mousedown',e=>{if(!menu.hidden&&!menu.contains(e.target))closeMenu()},true);
+document.addEventListener('wheel',e=>{if(!menu.hidden&&!menu.contains(e.target))closeMenu()},{capture:true,passive:true});
+window.addEventListener('resize',()=>closeMenu());window.addEventListener('blur',()=>closeMenu());
+function moveTo(ids,d){
+  const l=ids.filter(id=>tasks.get(id).d!==d);if(!l.length)return;
+  const prev=snapshot();for(const id of l){const x=tasks.get(id);x.o=lastO(d)+1;x.d=d;if(!d)x.s=null}
+  commit(prev,`${l.length>1?l.length+'件を':''}${d?md(d):'未定'}へ移しました`);render();
+}
+function writeDue(id,k){ // 文中の日付だけを書き換える（時刻は残す）
+  const x=tasks.get(id),du=dueOf(x.t);
+  if(k){
+    if(du){const wd=/^([ 　]*[（(])[日月火水木金土](?=[）)])/;x.t=x.t.slice(0,du.i)+md(k)+x.t.slice(du.i+du.len).replace(wd,(m,p)=>p+label(k).dw)} // 曜日が添えてあれば合わせる
+    else{const l=x.t.split('\n');l[0]=l[0].replace(/[ 　]+$/,'')+'　'+md(k);x.t=l.join('\n')}
+  }else if(du){ // 日付と、それに付く時刻・曜日・「まで」を外す。改行はまたがない
+    let a=x.t.slice(0,du.i),b=x.t.slice(du.i+du.full);const W='[ \\t\\u3000]*';
+    b=b.replace(new RegExp(`^${W}[（(][日月火水木金土][）)](${W}\\d{1,2}:\\d{2})?`),'').replace(new RegExp(`^${W}[~〜～\\-−–]${W}\\d{1,2}:\\d{2}`),'').replace(/^[~〜～]/,'').replace(new RegExp(`^${W}まで(に)?`),'');
+    a=a.replace(/〆切?[ 　]*$/,'');
+    if(/[（(]$/.test(a)&&/^[）)]/.test(b)){a=a.slice(0,-1);b=b.slice(1)}
+    const sp=/[ 　]$/.test(a);a=a.replace(/[ 　]+$/,'');
+    if(!a||/\n$/.test(a))b=b.replace(/^[ 　]+/,'');
+    x.t=(a+(sp&&b&&!/^\s/.test(b)?'　':'')+b).replace(/[ 　]+$/,'');
+  }
+  if(native)native.postMessage({type:'setEditor',id,text:x.t});
+  return dueOf(x.t);
+}
+function setDue(ids,k){
+  const l=k?ids:ids.filter(id=>dueOf(tasks.get(id).t));if(!l.length)return;
+  const prev=snapshot(),nds=l.map(id=>writeDue(id,k)),n=l.length>1?l.length+'件の':'',odd=nds.find(x=>(x?x.k:'')!==k);
+  commit(prev,k?(odd?`${n}日付を${md(k)}に書き換えました。期限は文中のいちばん近い${md(odd.k)}です`+(n?'（一部）':''):`${n}期限を${md(k)}にしました`):odd?`${n}期限を消しました。文中に次の日付${md(odd.k)}が残っています`:`${n}期限を消しました`);render();
+}
+
+/* ---- 取り込み・テキストでコピー ---- */
+function parseText(txt){
+  const out=[];let d='';
+  for(const raw of txt.split(/\r?\n/)){
+    const line=raw.trim();if(!line)continue;
+    if(/^(\t|[ \u3000]{2,})/.test(raw)&&out.length){out[out.length-1].t+='\n'+line;continue} // 字下げした行は前のタスクの続き
+    const m=line.match(/^(\d{1,2})\/(\d{1,2})(?:\s*[（(]?[日月火水木金土][)）]?)?$/);
+    if(m){const mo=+m[1],da=+m[2];d=key(new Date(nearYear(mo,da),mo-1,da));continue}
+    const dn=line.match(/^(?:✓|☑|\[x\])\s*(.*)$/i);
+    let t=dn?dn[1]:line,s=null;const tm=d&&t.match(/^(\d{1,2}):00[ \u3000]+(.+)$/); // 行頭の「14:00 」は時間の枠
+    if(tm&&+tm[1]>=8&&+tm[1]<=19){s=+tm[1];t=tm[2]}
+    out.push({d,t,s,done:!!dn});
+  }
+  return out;
+}
+$('#impBtn').onclick=()=>{$('#imp').hidden=false;$('#impTx').value='';$('#impInfo').textContent='';$('#impTx').focus()};
+$('#impNo').onclick=()=>$('#imp').hidden=true;
+$('#imp').addEventListener('keydown',e=>{if(e.key==='Escape')$('#imp').hidden=true});
+$('#impTx').addEventListener('input',()=>{const r=parseText($('#impTx').value);$('#impInfo').textContent=r.length?`${new Set(r.map(x=>x.d)).size}日分・${r.length}件`:''});
+$('#impGo').onclick=()=>{
+  const r=parseText($('#impTx').value);if(!r.length){$('#imp').hidden=true;return}
+  const prev=snapshot();let skip=0;
+  for(const it of r){if(inDay(it.d).some(([,x])=>x.t===it.t&&(it.s==null||x.s===it.s))){skip++;continue}const id=create(it.d,it.t,lastO(it.d)+1,it.s);tasks.get(id).done=it.done}
+  $('#imp').hidden=true;commit(prev,`${r.length-skip}件を取り込みました${skip?`（同じ日の同じ文の${skip}件は省きました）`:''}`);render();
+};
+$('#expBtn').onclick=async()=>{
+  const lines=[],und=inDay('').filter(([,x])=>!x.done);if(und.length)lines.push('未定',...und.map(([,x])=>x.t.replace(/\n/g,'\n  ')),'');
+  for(const k of [...new Set([...tasks.values()].map(x=>x.d).filter(Boolean))].sort()){lines.push(md(k),...inDay(k).map(([,x])=>(x.done?'✓ ':'')+(x.s!=null?x.s+':00 ':'')+x.t.replace(/\n/g,'\n  ')),'')}
+  const txt=lines.join('\n');
+  if(native){native.postMessage({type:'copy',text:txt});status('テキストでコピーしました（完了は ✓ 付き）');return}
+  try{await navigator.clipboard.writeText(txt);status('テキストでコピーしました（完了は ✓ 付き）')}catch(e){status('コピーできませんでした',true)}
+};
+
+/* ---- 読み込み ---- */
+function load(){
+  let raw=window.__TB_DATA;
+  if(!raw&&!native){try{raw=JSON.parse(localStorage.getItem('tb-local')||'null')}catch(e){}}
+  if(raw&&raw.prefs){if(['3d','1w','2w','1m'].includes(raw.prefs.view))prefs.view=raw.prefs.view;prefs.hideDone=!!raw.prefs.hideDone;const sp=raw.prefs.split;prefs.split=typeof sp==='number'&&sp>0&&sp<1?sp:null}
+  for(const v of (raw&&Array.isArray(raw.tasks)?raw.tasks:[])){if(!v||!v.id)continue;tasks.set(String(v.id),{t:String(v.t??''),d:typeof v.d==='string'?v.d:'',done:!!v.done,o:+v.o||0,at:+v.at||0,s:v.d&&Number.isInteger(v.s)&&v.s>=8&&v.s<=19?v.s:null})}
+}
+load();render();
+setInterval(()=>{const a=document.activeElement;if(key(new Date())!==TODAY&&!(a&&a.matches('textarea')))render()},60000);
+}
+</script>
+</body>
+</html>

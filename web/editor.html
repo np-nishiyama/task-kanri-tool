@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>タスク</title>
+<style>
+/* 本体と同じ手帳の紙。長いタスクを1枚の便箋のように書く */
+:root{color-scheme:light dark;
+--paper:light-dark(#fbfcfa,#1a1e24);--grid:light-dark(#e3e9ec,#252c35);--rule:light-dark(#c3ccd3,#3a4350);
+--ink:light-dark(#1c2b4a,#dce4f2);--sub:light-dark(#6b778c,#8c96a8);--red:light-dark(#d23a2e,#ff6f62);--lh:26px;
+--txt:"Hiragino Sans","Hiragino Kaku Gothic ProN",-apple-system,sans-serif}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--paper);color:var(--ink);font:15px/1.5 var(--txt);display:flex;flex-direction:column}
+textarea{flex:1;width:100%;border:0;outline:none;resize:none;background:none;color:inherit;font:inherit;line-height:var(--lh);padding:10px 18px 10px 22px;
+  background-image:linear-gradient(to bottom,transparent calc(var(--lh) - 1px),var(--grid) calc(var(--lh) - 1px));background-size:100% var(--lh);background-position:0 10px;background-attachment:local}
+footer{display:flex;gap:16px;padding:6px 18px;border-top:1px solid var(--rule);font-size:12px;color:var(--sub)}
+</style>
+</head>
+<body>
+<textarea id="ta" aria-label="タスクの全文" spellcheck="false"></textarea>
+<footer><span>書いた内容はすぐ保存します</span><span>⌘W で閉じる</span></footer>
+<script>
+{
+const ed=window.__ED||{id:'',text:''};
+const ta=document.getElementById('ta');
+const native=window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.tb;
+ta.value=ed.text;
+ta.focus();ta.setSelectionRange(ta.value.length,ta.value.length);
+ta.addEventListener('input',()=>{if(native)native.postMessage({type:'editorChange',id:ed.id,text:ta.value})});
+}
+</script>
+</body>
+</html>
