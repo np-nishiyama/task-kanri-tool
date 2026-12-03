@@ -6,15 +6,16 @@
 <title>タスク</title>
 <style>
 /* 本体と同じ手帳の紙。長いタスクを1枚の便箋のように書く */
+/* Mac のカーソルはヒラギノの行で約25pxあり、文字より上へ伸びる。行を28pxにし、罫線を5.5px上へずらしてカーソルを罫線の間に収める（2026-12-03 実機の画面で測定） */
 :root{color-scheme:light dark;
 --paper:light-dark(#fbfcfa,#1a1e24);--grid:light-dark(#e3e9ec,#252c35);--rule:light-dark(#c3ccd3,#3a4350);
---ink:light-dark(#1c2b4a,#dce4f2);--sub:light-dark(#6b778c,#8c96a8);--red:light-dark(#d23a2e,#ff6f62);--lh:26px;
+--ink:light-dark(#1c2b4a,#dce4f2);--sub:light-dark(#6b778c,#8c96a8);--red:light-dark(#d23a2e,#ff6f62);--lh:28px;
 --txt:"Hiragino Sans","Hiragino Kaku Gothic ProN",-apple-system,sans-serif}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 body{background:var(--paper);color:var(--ink);font:15px/1.5 var(--txt);display:flex;flex-direction:column}
 textarea{flex:1;width:100%;border:0;outline:none;resize:none;background:none;color:inherit;font:inherit;line-height:var(--lh);padding:10px 18px 10px 22px;
-  background-image:linear-gradient(to bottom,transparent calc(var(--lh) - 1px),var(--grid) calc(var(--lh) - 1px));background-size:100% var(--lh);background-position:0 10px;background-attachment:local}
+  background-image:linear-gradient(to bottom,transparent calc(var(--lh) - 1px),var(--grid) calc(var(--lh) - 1px));background-size:100% var(--lh);background-position:0 4.5px;background-attachment:local}
 footer{display:flex;gap:16px;padding:6px 18px;border-top:1px solid var(--rule);font-size:12px;color:var(--sub)}
 </style>
 </head>
