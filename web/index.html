@@ -422,6 +422,7 @@ function onInput(el,composing){
   }
   const x=tasks.get(el.dataset.id);if(!x)return;
   x.t=el.value;if(!CSS.supports('field-sizing','content'))grow(el);save();
+  if(native)native.postMessage({type:'setEditor',id:el.dataset.id,text:x.t}); // 拡大して開いていれば、そちらも合わせる
 }
 board.addEventListener('keydown',e=>{
   const el=e.target;if(!el.matches('textarea.tx'))return;
@@ -636,9 +637,9 @@ document.addEventListener('keydown',e=>{if(lp&&lp.on){e.preventDefault();e.stopP
 window.addEventListener('blur',()=>{if(lp){const on=lp.on;stopLift();if(on)render()}});
 
 /* ---- 右クリック: 別の日へ移す・期限を変更・削除 ---- */
-const menu=$('#menu');let mIds=[],mKeep=[],mMode='',mOff=0,mBack=null,mSel=false,mPre=null;
+const menu=$('#menu');let mIds=[],mKeep=[],mMode='',mOff=0,mBack=null,mSel=false,mPre=null,mOpen='';
 const canDue=k=>k>=TODAY&&key(new Date(nearYear(label(k).m,label(k).d),label(k).m-1,label(k).d))===k; // 文に書いて同じ日に読み戻せる日だけ
-function menuMain(){mMode='';menu.className='menu';menu.innerHTML=`<button class="mi" role="menuitem" data-m="day">別の日へ移す</button><button class="mi" role="menuitem" data-m="due">期限〆を変更</button><hr><button class="mi del" role="menuitem" data-m="del">削除${mIds.length>1?'（'+mIds.length+'件）':''}</button>`}
+function menuMain(){mMode='';menu.className='menu';menu.innerHTML=`<button class="mi" role="menuitem" data-m="open">拡大して開く</button><hr><button class="mi" role="menuitem" data-m="day">別の日へ移す</button><button class="mi" role="menuitem" data-m="due">期限〆を変更</button><hr><button class="mi del" role="menuitem" data-m="del">削除${mIds.length>1?'（'+mIds.length+'件）':''}</button>`}
 function menuCal(){
   const xs=mIds.map(k=>tasks.get(k)).filter(Boolean),ks=new Set(xs.map(x=>mMode==='due'?dueOf(x.t)?.k:x.d)),du=xs.some(x=>dueOf(x.t)),cur=ks.size===1?[...ks][0]:null,t=parse(cur||TODAY),first=new Date(t.getFullYear(),t.getMonth()+mOff,1);
   menu.className='menu cal2';
@@ -659,7 +660,7 @@ board.addEventListener('contextmenu',e=>{
   const r=e.target.closest&&e.target.closest('.row[data-id]');if(!r||mSel)return; // 文字を選んでいるときは Mac 標準のメニュー
   e.preventDefault();closeMenu();mOff=0;
   const id=r.dataset.id;if(mKeep.length>1&&mKeep.includes(id)){sel.clear();mKeep.forEach(k=>sel.add(k));paintSel()}else clearSel();
-  mIds=group(id);
+  mIds=group(id);mOpen=id; // 拡大は右クリックした1件
   // WebKit が付けたフォーカスと単語の選択を、押す前に戻す
   const ta=r.querySelector('textarea.tx');if(ta&&(!mPre||mPre.el!==ta)){ta.setSelectionRange(ta.value.length,ta.value.length);ta.blur()}
   if(mPre&&mPre.el.isConnected)mPre.el.setSelectionRange(mPre.a,mPre.b);
@@ -672,6 +673,7 @@ document.addEventListener('keydown',e=>{if(menu.hidden)return;if(e.key==='Escape
 menu.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b||b.disabled)return;
   const ids=mIds.filter(k=>tasks.has(k));if(!ids.length){closeMenu();return}
+  if(b.dataset.m==='open'){const id=mOpen;closeMenu();if(tasks.has(id)){clearSel();openEditor(id)}return}
   if(b.dataset.m==='del'){closeMenu();const prev=snapshot();clearSel();ids.forEach(remove);commit(prev,ids.length+'件削除しました');render();return}
   if(b.dataset.m){mMode=b.dataset.m;mOff=0;menuCal();placeMenu(parseFloat(menu.style.left),parseFloat(menu.style.top));(menu.querySelector('.mc.iv:not(:disabled)')||menu.querySelector('.mc.td:not(:disabled)')||menu.querySelector('.mc:not(:disabled)'))?.focus({preventScroll:true});return}
   if(b.dataset.pnav){mOff+=+b.dataset.pnav;menuCal();placeMenu(parseFloat(menu.style.left),parseFloat(menu.style.top));menu.querySelector(`[data-pnav="${b.dataset.pnav}"]`).focus();return}
