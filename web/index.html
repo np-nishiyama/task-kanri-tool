@@ -255,7 +255,8 @@ let TODAY=key(new Date());
 const MEMO='memo';let memoOpen=false; // メモは置き場所 d を 'memo' にしたタスクと同じ入れ物。開いている間はカレンダーの場所に一覧を出す
 const tasks=new Map(); // id -> {t,d,done,o,at}
 const prefs={view:'2w',hideDone:false,split:null}; // split: 3日表示の「時間なし」の割合（null は自動）
-let off=0,miniOff=0,undoState=null;
+let off=0,miniOff=0;
+const hist={back:[],fwd:[],typing:null}; // ⌘Z で戻す履歴（前の状態の写し）。typing: いま書き続けている行
 const native=window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.tb;
 
 /* ---- 期限の読み取り ---- */
@@ -404,23 +405,41 @@ function flushNow(ret){clearTimeout(saveT);saveT=null;const s=serialize();if(ret
 window.flushNow=flushNow;
 function save(){clearTimeout(saveT);saveT=setTimeout(()=>flushNow(),400)}
 function snapshot(){return new Map([...tasks].map(([k,v])=>[k,{...v}]))}
+function pushHist(prev){hist.back.push(prev);if(hist.back.length>200)hist.back.shift();hist.fwd=[]}
 function commit(prev,msg){
-  save();
-  if(!msg){undoState=null;$('#toast').hidden=true;return} // 行の分割・結合・並べ替えのあとは、前の操作に戻さない
-  if(msg){
-    undoState=new Map();for(const k of new Set([...prev.keys(),...tasks.keys()]))if(JSON.stringify(prev.get(k))!==JSON.stringify(tasks.get(k)))undoState.set(k,{was:prev.get(k),now:tasks.has(k)?{...tasks.get(k)}:null});
-    $('#toastMsg').textContent=msg;$('#toast').hidden=false;clearTimeout(commit.t);commit.t=setTimeout(()=>$('#toast').hidden=true,6000)}
+  save();pushHist(prev);hist.typing=null;
+  if(!msg){$('#toast').hidden=true;return}
+  $('#toastMsg').textContent=msg;$('#toast').hidden=false;clearTimeout(commit.t);commit.t=setTimeout(()=>$('#toast').hidden=true,6000);
 }
-$('#undoBtn').onclick=()=>{if(!undoState)return; // その操作で変わった項目だけを戻す。あとから書き足したものには触らない
-  for(const[k,{was,now}]of undoState){
-    const x=tasks.get(k);
-    if(!was){if(x&&x.t===now.t)remove(k);continue}
-    if(!now){if(!x)tasks.set(k,{...was});continue}
-    if(!x)continue;
-    const t=x.t;for(const f of Object.keys(was))if(was[f]!==now[f]&&x[f]===now[f])x[f]=was[f];
-    if(native&&x.t!==t)native.postMessage({type:'setEditor',id:k,text:x.t});
+function typingMark(id){ // 同じ行を書き続けている間は1回の操作。別の行へ移るか、2秒手を止めたら区切る
+  const now=Date.now(),h=hist.typing;
+  if(!h||h.id!==id||now-h.at>2000){pushHist(snapshot());$('#toast').hidden=true}
+  hist.typing={id,at:now};
+}
+function restore(to){ // 開いている別ウインドウの文も合わせる
+  for(const k of new Set([...tasks.keys(),...to.keys()])){
+    const was=tasks.get(k),now=to.get(k);
+    if(!native)continue;
+    if(!now)native.postMessage({type:'closeEditor',id:k});else if(!was||was.t!==now.t)native.postMessage({type:'setEditor',id:k,text:now.t});
   }
-  undoState=null;save();$('#toast').hidden=true;render()};
+  tasks.clear();to.forEach((v,k)=>tasks.set(k,{...v}));
+}
+function stepHist(back){
+  const from=back?hist.back:hist.fwd,to=back?hist.fwd:hist.back;
+  if(!from.length){status(back?'これ以上は戻せません':'やり直す操作はありません');return}
+  const a=document.activeElement,id=a&&a.dataset&&a.dataset.id,pos=id?a.selectionStart:null;
+  to.push(snapshot());restore(from.pop());hist.typing=null;
+  save();$('#toast').hidden=true;status(back?'元に戻しました':'やり直しました');
+  render(id&&tasks.has(id)?{id,pos}:undefined);
+}
+const undo=()=>stepHist(true),redo=()=>stepHist(false);
+window.tbUndo=undo;window.tbRedo=redo;
+$('#undoBtn').onclick=undo;
+document.addEventListener('keydown',e=>{ // ⌘Z で戻す・⇧⌘Z でやり直す
+  if(!(e.metaKey||e.ctrlKey)||e.altKey||(e.key||'').toLowerCase()!=='z'||e.isComposing)return;
+  if(e.target.closest&&e.target.closest('#imp'))return; // 取り込みの欄は文字の取り消しのまま
+  e.preventDefault();e.stopPropagation();e.shiftKey?redo():undo();
+},true);
 const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 function create(d,t,o,s=null){const id=newId();tasks.set(id,{t,d,done:false,o,at:Date.now(),s:d?sNum(s):null});return id}
 function remove(id){tasks.delete(id);if(native)native.postMessage({type:'closeEditor',id})} // 開いている別ウインドウも閉じる
@@ -439,10 +458,10 @@ board.addEventListener('input',e=>{if(e.target.matches('textarea.tx'))onInput(e.
 function onInput(el,composing){
   if(el.dataset.new!==undefined){ // 新しい行に書き始めた（日本語の変換中は待つ）
     if(composing||!el.value.trim())return;
-    const d=el.dataset.new,v=el.value,id=create(d,v,d===MEMO?firstO(d)-1:lastO(d)+1,el.dataset.s);save();render({id,pos:v.length});return; // メモは上に足す
+    const d=el.dataset.new,v=el.value,prev=snapshot(),id=create(d,v,d===MEMO?firstO(d)-1:lastO(d)+1,el.dataset.s);save();pushHist(prev);$('#toast').hidden=true;hist.typing={id,at:Date.now()};render({id,pos:v.length});return; // メモは上に足す
   }
   const x=tasks.get(el.dataset.id);if(!x)return;
-  x.t=el.value;if(!CSS.supports('field-sizing','content'))grow(el);save();
+  if(x.t!==el.value)typingMark(el.dataset.id);x.t=el.value;if(!CSS.supports('field-sizing','content'))grow(el);save();
   if(native)native.postMessage({type:'setEditor',id:el.dataset.id,text:x.t}); // 拡大して開いていれば、そちらも合わせる
 }
 board.addEventListener('keydown',e=>{
@@ -494,7 +513,7 @@ function openEditor(id){
   focusTask(id);
 }
 let extT=null;
-window.tbSetText=(id,text)=>{const x=tasks.get(id);if(!x||x.t===text)return;x.t=text;save();clearTimeout(extT);extT=setTimeout(()=>render(),250)};
+window.tbSetText=(id,text)=>{const x=tasks.get(id);if(!x||x.t===text)return;typingMark(id);x.t=text;save();clearTimeout(extT);extT=setTimeout(()=>render(),250)};
 board.addEventListener('mousedown',e=>{
   const t=e.target;if(!t.matches||!t.matches('textarea.tx'))return;
   if(e.button!==0||e.ctrlKey)return; // 右クリックはメニュー

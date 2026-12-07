@@ -251,6 +251,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     // MARK: メニュー（⌘C・⌘V・⌘Z などを効かせるため）
     @objc func openDataFolder(_ sender: Any?) { NSWorkspace.shared.open(dataDir) }
+    /// 本体では、タスクの操作ごと戻す（画面の中の履歴）。別ウインドウでは、ふつうの文字の取り消し
+    @objc func undoTask(_ sender: Any?) { routeUndo(js: "tbUndo", native: "undo:") }
+    @objc func redoTask(_ sender: Any?) { routeUndo(js: "tbRedo", native: "redo:") }
+    func routeUndo(js: String, native: String) {
+        if NSApp.keyWindow === window { web?.evaluateJavaScript("window.\(js) && \(js)()") }
+        else { NSApp.sendAction(Selector((native)), to: nil, from: nil) }
+    }
     @objc func reloadPage(_ sender: Any?) {
         web.evaluateJavaScript("window.flushNow ? flushNow(true) : null") { [weak self] r, _ in
             guard let self else { return }
@@ -279,9 +286,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let appItem = NSMenuItem(); appItem.submenu = appMenu; main.addItem(appItem)
 
         let edit = NSMenu(title: "編集")
-        edit.addItem(withTitle: "取り消す", action: Selector(("undo:")), keyEquivalent: "z")
-        let redo = edit.addItem(withTitle: "やり直す", action: Selector(("redo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "取り消す", action: #selector(undoTask(_:)), keyEquivalent: "z").target = self
+        let redo = edit.addItem(withTitle: "やり直す", action: #selector(redoTask(_:)), keyEquivalent: "z")
         redo.keyEquivalentModifierMask = [.command, .shift]
+        redo.target = self
         edit.addItem(.separator())
         edit.addItem(withTitle: "カット", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "コピー", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
